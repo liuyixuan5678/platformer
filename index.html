@@ -1,0 +1,234 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Platformer Games</title>
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+
+  body {
+    min-height: 100vh;
+    background: #0a0a12;
+    font-family: 'Courier New', monospace;
+    color: #fff;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    padding: 60px 20px 80px;
+    overflow-x: hidden;
+  }
+
+  /* Starfield */
+  body::before {
+    content: '';
+    position: fixed;
+    inset: 0;
+    background-image:
+      radial-gradient(1px 1px at 12% 15%, rgba(255,255,255,.55) 0%, transparent 100%),
+      radial-gradient(1px 1px at 28% 72%, rgba(255,255,255,.4)  0%, transparent 100%),
+      radial-gradient(1px 1px at 43%  8%, rgba(255,255,255,.5)  0%, transparent 100%),
+      radial-gradient(1px 1px at 57% 55%, rgba(255,255,255,.45) 0%, transparent 100%),
+      radial-gradient(1px 1px at 70% 32%, rgba(255,255,255,.55) 0%, transparent 100%),
+      radial-gradient(1px 1px at 85% 80%, rgba(255,255,255,.4)  0%, transparent 100%),
+      radial-gradient(1px 1px at 93% 20%, rgba(255,255,255,.5)  0%, transparent 100%),
+      radial-gradient(2px 2px at  7% 90%, rgba(255,255,255,.3)  0%, transparent 100%),
+      radial-gradient(2px 2px at 50% 40%, rgba(255,255,255,.25) 0%, transparent 100%),
+      radial-gradient(1px 1px at 36% 60%, rgba(255,255,255,.5)  0%, transparent 100%),
+      radial-gradient(1px 1px at 78% 11%, rgba(255,255,255,.45) 0%, transparent 100%),
+      radial-gradient(1px 1px at 20% 44%, rgba(255,255,255,.35) 0%, transparent 100%),
+      radial-gradient(1px 1px at 64% 88%, rgba(255,255,255,.4)  0%, transparent 100%),
+      radial-gradient(1px 1px at 91% 55%, rgba(255,255,255,.5)  0%, transparent 100%),
+      radial-gradient(1px 1px at  3% 30%, rgba(255,255,255,.45) 0%, transparent 100%);
+    pointer-events: none;
+    z-index: 0;
+  }
+
+  h1 {
+    font-size: clamp(2rem, 6vw, 3.5rem);
+    letter-spacing: 8px;
+    text-transform: uppercase;
+    color: #fff;
+    text-shadow: 0 0 40px rgba(100,180,255,.6), 0 0 80px rgba(100,180,255,.2);
+    margin-bottom: 10px;
+    position: relative;
+    z-index: 1;
+  }
+
+  .subtitle {
+    font-size: 13px;
+    letter-spacing: 4px;
+    color: #556;
+    margin-bottom: 60px;
+    position: relative;
+    z-index: 1;
+  }
+
+  .grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(260px, 320px));
+    gap: 28px;
+    justify-content: center;
+    width: 100%;
+    max-width: 1080px;
+    position: relative;
+    z-index: 1;
+  }
+
+  .card {
+    background: rgba(255,255,255,.04);
+    border: 1px solid rgba(255,255,255,.1);
+    border-radius: 10px;
+    padding: 32px 28px 28px;
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+    text-decoration: none;
+    color: inherit;
+    transition: transform .2s, border-color .2s, box-shadow .2s, background .2s;
+    cursor: pointer;
+  }
+
+  .card:hover {
+    transform: translateY(-6px);
+    border-color: var(--accent);
+    box-shadow: 0 8px 40px rgba(0,0,0,.5), 0 0 20px var(--glow);
+    background: rgba(255,255,255,.07);
+  }
+
+  .card-icon {
+    font-size: 2.4rem;
+    line-height: 1;
+  }
+
+  .card-name {
+    font-size: 1.1rem;
+    font-weight: bold;
+    letter-spacing: 3px;
+    text-transform: uppercase;
+    color: var(--accent);
+    text-shadow: 0 0 12px var(--glow);
+  }
+
+  .card-desc {
+    font-size: 12px;
+    line-height: 1.8;
+    color: #778;
+    letter-spacing: .5px;
+  }
+
+  .card-controls {
+    margin-top: auto;
+    padding-top: 14px;
+    border-top: 1px solid rgba(255,255,255,.07);
+    font-size: 11px;
+    color: #445;
+    letter-spacing: .5px;
+    line-height: 1.9;
+  }
+
+  .card-controls span {
+    color: #667;
+    background: rgba(255,255,255,.06);
+    border: 1px solid rgba(255,255,255,.08);
+    border-radius: 3px;
+    padding: 1px 5px;
+    font-size: 10px;
+  }
+
+  .play-btn {
+    display: inline-block;
+    margin-top: 6px;
+    padding: 8px 20px;
+    border: 1px solid var(--accent);
+    border-radius: 5px;
+    font-size: 12px;
+    letter-spacing: 3px;
+    text-transform: uppercase;
+    color: var(--accent);
+    background: transparent;
+    text-align: center;
+    transition: background .15s, color .15s;
+  }
+
+  .card:hover .play-btn {
+    background: var(--accent);
+    color: #0a0a12;
+  }
+
+  /* Per-card accent colours */
+  .card-platformer { --accent: #52a8ff; --glow: rgba(82,168,255,.3); }
+  .card-parkour    { --accent: #0cf;    --glow: rgba(0,204,255,.3);  }
+  .card-troll      { --accent: #ff5566; --glow: rgba(255,85,102,.3); }
+
+  footer {
+    margin-top: 80px;
+    font-size: 11px;
+    color: #334;
+    letter-spacing: 2px;
+    position: relative;
+    z-index: 1;
+  }
+</style>
+</head>
+<body>
+
+<h1>🎮 Games</h1>
+<p class="subtitle">choose your challenge</p>
+
+<div class="grid">
+
+  <a class="card card-platformer" href="2d-platformer/">
+    <div class="card-icon">🏃</div>
+    <div class="card-name">2D Platformer</div>
+    <div class="card-desc">
+      A precision platformer with multiple levels, dash mechanics,
+      and a timer to beat. How fast can you reach the end?
+    </div>
+    <div class="card-controls">
+      <span>WASD</span> / <span>Arrows</span> move &nbsp;·&nbsp;
+      <span>Space</span> jump<br>
+      <span>Shift</span> dash &nbsp;·&nbsp;
+      <span>S</span> crouch / dive &nbsp;·&nbsp;
+      <span>R</span> restart
+    </div>
+    <div class="play-btn">▶ Play</div>
+  </a>
+
+  <a class="card card-parkour" href="parkour/">
+    <div class="card-icon">🌐</div>
+    <div class="card-name">Parkour 3D</div>
+    <div class="card-desc">
+      First-person 3D parkour across suspended platforms.
+      Race the clock across multiple levels — don't look down.
+    </div>
+    <div class="card-controls">
+      <span>WASD</span> move &nbsp;·&nbsp;
+      <span>Space</span> jump<br>
+      <span>Mouse</span> look &nbsp;·&nbsp;
+      Click to lock cursor
+    </div>
+    <div class="play-btn">▶ Play</div>
+  </a>
+
+  <a class="card card-troll" href="troll/">
+    <div class="card-icon">🧌</div>
+    <div class="card-name">Troll Platformer</div>
+    <div class="card-desc">
+      Nothing is what it seems — fake platforms, invisible hazards,
+      and an evil moving block that loves to ruin your run.
+    </div>
+    <div class="card-controls">
+      <span>A</span> / <span>D</span> / <span>Arrows</span> move<br>
+      <span>W</span> / <span>Space</span> / <span>↑</span> jump &nbsp;·&nbsp;
+      <span>R</span> restart
+    </div>
+    <div class="play-btn">▶ Play</div>
+  </a>
+
+</div>
+
+<footer>liuyixuan5678.github.io/platformer</footer>
+
+</body>
+</html>

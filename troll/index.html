@@ -1,0 +1,761 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>TROLL PLATFORMER</title>
+<style>
+* { margin:0; padding:0; box-sizing:border-box; }
+body {
+  background:#111;
+  display:flex;
+  flex-direction:column;
+  align-items:center;
+  justify-content:center;
+  min-height:100vh;
+  font-family:monospace;
+  user-select:none;
+}
+#info { color:#666; font-size:12px; letter-spacing:1px; margin-bottom:6px; }
+</style>
+</head>
+<body>
+<div id="info">← → / A D : Move &nbsp;|&nbsp; ↑ / W / Space : Jump &nbsp;|&nbsp; R : Restart</div>
+<canvas id="c" width="800" height="450"></canvas>
+<script>
+'use strict';
+
+const C = document.getElementById('c');
+const ctx = C.getContext('2d');
+const W = 800, H = 450;
+
+// ─── Input ────────────────────────────────────────────────────────────────────
+const keys = {}, jp = {};
+addEventListener('keydown', e => {
+  if (!keys[e.code]) jp[e.code] = true;
+  keys[e.code] = true;
+  if (['Space','ArrowUp','ArrowDown','ArrowLeft','ArrowRight'].includes(e.code))
+    e.preventDefault();
+});
+addEventListener('keyup', e => delete keys[e.code]);
+
+// ─── Helpers ──────────────────────────────────────────────────────────────────
+const overlap = (ax,ay,aw,ah,bx,by,bw,bh) =>
+  ax < bx+bw && ax+aw > bx && ay < by+bh && ay+ah > by;
+
+// ─── Constants ────────────────────────────────────────────────────────────────
+const GRAV = 0.58, JV = -13, SPD = 4.2, MAX_FALL = 18;
+
+// ─── Level ────────────────────────────────────────────────────────────────────
+// Platform types: 's'=solid, 'f'=fake, 'c'=crumble, 'i'=invisible solid
+// Spike dirs:     'u'=up, 'd'=down
+// Ground level top = y:380. Player h=32, standing y=348.
+// Underground floor at y:420. Player standing there: y=388.
+
+const LVL = {
+  startX: 50, startY: 348,
+
+  // ── Checkpoints (yellow flag) ─────────────────────────────────────────────
+  // {x,y,w,h} — touching activates spawn point
+  checkpoints: [
+    {x:3900, y:236, w:40, h:64},   // CP1: after wall trap
+    {x:5340, y:348, w:40, h:64},   // CP2: after loop escape
+    {x:6380, y:236, w:40, h:64},   // CP3: old goal, now a mid-point
+  ],
+
+  // ── Final goal (big flag, winning it ends the game) ───────────────────────
+  finalGoal: {x:8300, y:236, w:40, h:64},
+
+  // ── Platforms ──
+  plats: [
+    // ── S1: Tutorial gap ──────────────────────────────────────────
+    {x:0,    y:380, w:260, h:70, t:'s'},
+    {x:280,  y:340, w:44,  h:16, t:'s'},
+    {x:350,  y:380, w:180, h:70, t:'s'},
+
+    // ── S2: Fake bridge ───────────────────────────────────────────
+    {x:530,  y:380, w:60,  h:70, t:'s'},
+    {x:590,  y:308, w:140, h:16, t:'f'},   // FAKE
+    {x:730,  y:380, w:100, h:70, t:'s'},
+
+    // ── S3: Crumble bridge + ceiling spikes ───────────────────────
+    {x:970,  y:380, w:80,  h:70, t:'s'},
+    {x:1100, y:380, w:64,  h:16, t:'c'},
+    {x:1214, y:380, w:64,  h:16, t:'c'},
+    {x:1328, y:380, w:64,  h:16, t:'c'},
+    {x:1442, y:380, w:80,  h:70, t:'s'},
+
+    // ── S4: Moving platform gauntlet ──────────────────────────────
+    {x:1590, y:380, w:80,  h:70, t:'s'},
+    {x:1850, y:380, w:80,  h:70, t:'s'},
+
+    // ── S5: Spiked wide path; high ledges safe; ledge 2 is fake ──
+    {x:2000, y:380, w:80,  h:70, t:'s'},
+    {x:2150, y:380, w:420, h:70, t:'s'},
+    {x:2150, y:248, w:100, h:16, t:'s'},   // ledge 1 — extended
+    {x:2290, y:210, w:68,  h:16, t:'f'},   // ledge 2 — FAKE
+    {x:2430, y:248, w:68,  h:16, t:'s'},   // ledge 3
+    {x:2570, y:380, w:80,  h:70, t:'s'},
+
+    // ── S6: Evil platform + invisible bridge ──────────────────────
+    {x:2650, y:380, w:80,  h:70, t:'s'},
+    {x:2740, y:380, w:68,  h:70, t:'s'},
+    {x:2980, y:380, w:44,  h:70, t:'i'},   // INVISIBLE (2980–3024)
+    {x:3104, y:380, w:80,  h:70, t:'s'},
+
+    // ── S7: Final stretch to CP1 ──────────────────────────────────
+    {x:3280, y:380, w:200, h:70, t:'s'},
+    {x:3530, y:348, w:80,  h:16, t:'c'},
+    {x:3660, y:316, w:80,  h:16, t:'s'},
+    {x:3790, y:380, w:200, h:70, t:'s'},
+    {x:3830, y:300, w:120, h:16, t:'s', wallTrap:true},  // wall-trap platform → CP1
+
+    // ── S8: Bridge to loop ────────────────────────────────────────
+    {x:3990, y:380, w:130, h:70, t:'s'},   // 3990–4120
+
+    // Step-ups to elevated loop (no ground from 4120–4310)
+    {x:4140, y:354, w:60,  h:16, t:'s'},
+    {x:4240, y:324, w:60,  h:16, t:'s'},
+    {x:4310, y:300, w:20,  h:16, t:'s'},   // tiny connector
+
+    // ── LOOP PLATFORM (elevated, y:300) ──────────────────────────
+    // 1190px long. Trigger fires at 4950 so both ends are off-screen.
+    {x:4330, y:300, w:1190, h:16, t:'s'},  // 4330–5520
+
+    // Underground floor below loop (y:420, accessible by falling off step-ups)
+    {x:4120, y:420, w:1200,h:30, t:'s'},   // underground: 4120–5320
+
+    // Exit from underground back to surface
+    {x:5240, y:396, w:80,  h:16, t:'s'},   // step up 1 (y:396)
+    {x:5320, y:380, w:200, h:70, t:'s'},   // back to surface → CP2 area
+
+    // ── S9: After loop — crumble ledges over spike pit ────────────
+    {x:5580, y:380, w:80,  h:70, t:'s'},   // entry
+    {x:5720, y:350, w:60,  h:16, t:'c'},   // crumble 1
+    {x:5830, y:330, w:60,  h:16, t:'f'},   // FAKE (looks like crumble but instant fall)
+    {x:5940, y:350, w:60,  h:16, t:'c'},   // crumble 2
+    {x:6050, y:380, w:80,  h:70, t:'s'},   // exit
+
+    // ── S10: Final approach ───────────────────────────────────────
+    {x:6200, y:380, w:200, h:70, t:'s'},
+    {x:6330, y:300, w:120, h:16, t:'s'},   // raised platform → CP3
+
+    // ── S11: Pop-spike corridor (wide flat run) ───────────────────
+    {x:6450, y:380, w:950, h:70, t:'s'},   // 6450–7400
+
+    // ── S12: Pop-spike islands (3 small platforms, gaps between) ──
+    {x:7460, y:380, w:100, h:70, t:'s'},   // 7460–7560
+    {x:7620, y:380, w:100, h:70, t:'s'},   // 7620–7720
+    {x:7780, y:380, w:100, h:70, t:'s'},   // 7780–7880
+
+    // ── S13: Final stretch ────────────────────────────────────────
+    {x:7940, y:380, w:260, h:70, t:'s'},   // 7940–8200
+    {x:8260, y:300, w:140, h:16, t:'s'},   // raised platform → new final goal
+  ],
+
+  // ── Spikes ──
+  spikes: [
+    // S1
+    {x:262,  y:356, w:16,  h:24, d:'u'},
+    // S2 pit
+    {x:590,  y:426, w:140, h:24, d:'u'},
+    // S3 ceiling
+    {x:1100, y:0,   w:342, h:28, d:'d'},
+    // S4
+    {x:1680, y:356, w:80,  h:24, d:'u'},
+    {x:1800, y:356, w:48,  h:24, d:'u'},
+    // S5 wide path
+    {x:2180, y:356, w:360, h:24, d:'u'},
+    // S6
+    {x:2898, y:356, w:80,  h:24, d:'u'},
+    {x:3024, y:356, w:80,  h:24, d:'u'},
+    // S7
+    {x:3255, y:356, w:24,  h:24, d:'u'},
+    {x:3755, y:356, w:32,  h:24, d:'u'},
+    // CP1 area (wall trap floor + ceiling)
+    {x:3790, y:0,   w:260, h:28, d:'d'},
+    {x:3750, y:356, w:180, h:24, d:'u'},
+
+    // S8: pit between surface and loop step-ups (4120–4310)
+    {x:4140, y:446, w:170, h:4,  d:'u'},   // bottomless-ish pit hint
+
+    // (underground passage spikes moved to decoSpikes — visual only, no damage)
+
+    // S9: pit below crumble ledges
+    {x:5660, y:426, w:390, h:24, d:'u'},
+
+    // S10
+    {x:6170, y:356, w:28,  h:24, d:'u'},
+    // Ceiling spikes over CP3 platform
+    {x:6330, y:0,   w:120, h:28, d:'d'},
+
+    // S12 spike pits (between the three islands)
+    {x:7400, y:426, w:60,  h:24, d:'u'},
+    {x:7560, y:426, w:60,  h:24, d:'u'},
+    {x:7720, y:426, w:60,  h:24, d:'u'},
+    {x:7880, y:426, w:60,  h:24, d:'u'},
+    // S13 pit before raised goal platform
+    {x:8200, y:426, w:60,  h:24, d:'u'},
+  ],
+
+  // ── Decorative spikes (drawn identically to real ones, never checked for damage) ──
+  decoSpikes: [
+    {x:4120, y:396, w:1200, h:24, d:'u'},  // underground tunnel — full continuous row
+
+    // S11–S13: SAFE patches — spiked floor = safe, clear floor = deadly (inversion)
+    // S11 safe patches (70 px each, every 160 px)
+    {x:6450, y:356, w:70, h:24, d:'u'},
+    {x:6610, y:356, w:70, h:24, d:'u'},
+    {x:6770, y:356, w:70, h:24, d:'u'},
+    {x:6930, y:356, w:70, h:24, d:'u'},
+    {x:7090, y:356, w:70, h:24, d:'u'},
+    {x:7250, y:356, w:70, h:24, d:'u'},
+    // S12 safe halves
+    {x:7460, y:356, w:50, h:24, d:'u'},   // island 1 — safe left, deadly right
+    {x:7620, y:356, w:100, h:24, d:'u'},  // island 2 — entirely safe spikes
+    {x:7780, y:356, w:60, h:24, d:'u'},   // island 3 — safe left, deadly right
+    // S13 safe patches
+    {x:7940, y:356, w:50, h:24, d:'u'},
+    {x:8060, y:356, w:70, h:24, d:'u'},
+  ],
+
+  // ── Invisible spikes (deadly but never drawn — the clear patches in S11-S13) ─
+  // Player instinct: avoid red spikes, walk on clean floor → instant death.
+  invisSpikes: [
+    // S11 deadly clear patches (90 px each)
+    {x:6520, y:356, w:90, h:24, d:'u'},
+    {x:6680, y:356, w:90, h:24, d:'u'},
+    {x:6840, y:356, w:90, h:24, d:'u'},
+    {x:7000, y:356, w:90, h:24, d:'u'},
+    {x:7160, y:356, w:90, h:24, d:'u'},
+    {x:7320, y:356, w:80, h:24, d:'u'},   // end of corridor
+    // S12 deadly halves
+    {x:7510, y:356, w:50, h:24, d:'u'},   // island 1 right
+    // island 2: fully spiked (safe) — no deadly patch
+    {x:7840, y:356, w:40, h:24, d:'u'},   // island 3 right
+    // S13 deadly patches
+    {x:7990, y:356, w:70, h:24, d:'u'},
+    {x:8130, y:356, w:70, h:24, d:'u'},
+  ],
+
+  // ── Moving platforms ──
+  movPlats: [
+    {x:1680, y:296, w:80, h:16, x0:1680, x1:1840, spd:1.6, dir:1},
+    {x:2860, y:296, w:80, h:16, x0:2810, x1:3148, spd:1.8, dir:1, evil:true},
+  ],
+};
+
+// Loop teleport bounds (on the loop platform)
+// Spike positions (underground, used as x landmarks):
+//   spike 3 → x:4660, spike 4 → x:4760
+// LOOP_SPAWN = spike 3, LOOP_RIGHT = spike 4: 100 px loop.
+// Camera shifts only ~100 px on each loop, nearly imperceptible on a uniform platform.
+const LOOP_RIGHT = 4760;   // teleport trigger  (at spike 4)
+const LOOP_SPAWN = 4660;   // where you reappear (at spike 3)
+const LOOP_END   = 5520;   // right edge of loop platform; loop zone ends here
+
+// ─── Persistent state (survives respawn, resets only on R) ───────────────────
+let cpState;   // {spawnX, spawnY, reached:[...]}
+let goalWall;  // {triggered, active, x}
+
+// ─── Per-life state ───────────────────────────────────────────────────────────
+let p, camX, won, tick;
+
+// ─── Transient HUD state ──────────────────────────────────────────────────────
+let deaths, tauntI, msg, msgT, cpMsg, cpMsgT, lastDeathMsg;
+
+const TAUNTS = [
+  'lol', 'skill issue', 'try not dying next time', 'the floor is lava... wait',
+  'wow', 'again?', 'i believe in you (i don\'t)', 'pain.',
+  'getting warmer! (you aren\'t)', 'almost! (not really)',
+  'the spikes were decorative, i promise', 'have you tried closing your eyes?',
+  'ok ok ok ok', 'certified gamer moment', 'at least you\'re consistent',
+];
+
+const DEATH_MSGS = {
+  spike: [
+    'cause: impaled.',
+    'cause: walked into spikes.',
+    'cause: ignored the red triangles.',
+    'cause: spike-related incident.',
+    'cause: ouch.',
+    'cause: spike 1 — you 0.',
+    'cause: pointy end goes in you.',
+    'cause: the spikes were NOT art.',
+    'cause: spike outta nowhere.',
+    'cause: the ground bit back.',
+    'cause: floor said no.',
+    'cause: stood in the wrong spot.',
+  ],
+  fall: [
+    'cause: fell off.',
+    'cause: gravity, as usual.',
+    'cause: the void called.',
+    'cause: forgot platforms exist.',
+    'cause: off the edge. again.',
+    'cause: tried to fly.',
+    'cause: found the bottom.',
+    'cause: gone.',
+  ],
+  evil: [
+    'cause: bonked by evil platform.',
+    'cause: the purple one kills. fyi.',
+    'cause: purple = death.',
+    'cause: killed by furniture.',
+    'cause: the platform said no.',
+    'cause: it looked helpful :(',
+  ],
+};
+
+// ─── Init ─────────────────────────────────────────────────────────────────────
+function resetDynamics() {
+  for (const pl of LVL.plats)
+    if (pl.t === 'c') { pl.ct = 0; pl.fallen = false; }
+  for (const mp of LVL.movPlats) { mp.x = mp.x0; mp.dir = 1; }
+}
+
+function init() {
+  p = {
+    x: cpState.spawnX, y: cpState.spawnY,
+    w:26, h:32,
+    vx:0, vy:0, onGround:false,
+    dead:false, deadT:0,
+    coyote:0, jbuf:0,
+    facingR: true,
+  };
+  won = false;
+  // Only snap camera when respawning far from previous camera
+  camX = Math.max(0, cpState.spawnX - W * 0.35);
+  resetDynamics();
+}
+
+function fullReset() {
+  deaths = 0; tauntI = 0; tick = 0; msg = ''; msgT = 0; cpMsg = ''; cpMsgT = 0;
+  lastDeathMsg = '';
+  cpState = { spawnX: LVL.startX, spawnY: LVL.startY, reached: LVL.checkpoints.map(() => false) };
+  goalWall = { triggered: false, active: false, x: 3954 };
+  init();
+}
+
+function kill(cause = 'fall') {
+  if (p.dead) return;
+  p.dead = true; p.deadT = 80;
+  deaths++;
+  const pool = DEATH_MSGS[cause] || DEATH_MSGS.fall;
+  lastDeathMsg = pool[Math.floor(Math.random() * pool.length)];
+  msg = TAUNTS[tauntI++ % TAUNTS.length];
+  msgT = 80;
+  setTimeout(init, 900);
+}
+
+// ─── Solid platform list ──────────────────────────────────────────────────────
+function solidList() {
+  const a = [];
+  for (const mp of LVL.movPlats) if (!mp.evil) a.push(mp);
+  for (const pl of LVL.plats)
+    if (pl.t !== 'f' && !pl.fallen) a.push(pl);
+  return a;
+}
+
+// ─── Update ───────────────────────────────────────────────────────────────────
+function update() {
+  tick++;
+  if (won) return;
+  if (p.dead) { if (msgT > 0) msgT--; if (cpMsgT > 0) cpMsgT--; return; }
+
+  // ── Input ──
+  p.vx = 0;
+  if (keys.ArrowLeft  || keys.KeyA) { p.vx = -SPD; p.facingR = false; }
+  if (keys.ArrowRight || keys.KeyD) { p.vx =  SPD; p.facingR = true; }
+
+  if (jp.Space || jp.ArrowUp || jp.KeyW) p.jbuf = 10;
+  if (p.jbuf > 0) p.jbuf--;
+  if (p.onGround) p.coyote = 8;
+  if (p.coyote > 0) p.coyote--;
+  if (p.jbuf > 0 && p.coyote > 0) { p.vy = JV; p.jbuf = p.coyote = 0; }
+
+  p.vy = Math.min(p.vy + GRAV, MAX_FALL);
+
+  // ── Move X ──
+  p.x += p.vx;
+  p.x = Math.max(0, p.x);
+  for (const pl of solidList()) {
+    if (!overlap(p.x, p.y, p.w, p.h, pl.x, pl.y, pl.w, pl.h)) continue;
+    if (p.vx > 0) { p.x = pl.x - p.w; p.vx = 0; }
+    else if (p.vx < 0) { p.x = pl.x + pl.w; p.vx = 0; }
+  }
+
+  // ── Loop teleport (before Y move so camera is consistent) ──
+  // y < 290: loop-platform players sit at y≈268; underground ceiling (y:316) keeps
+  //          underground players at y≥316, so they never satisfy this.
+  // x < LOOP_END: once the player exits past the loop platform (x>5520) they are on
+  //               open surface with no ceiling — without this bound a surface jump
+  //               could drop p.y below 290 and re-trigger the loop from S9 onwards.
+  if (p.x > LOOP_RIGHT && p.x < LOOP_END && p.y < 290) {
+    p.x = LOOP_SPAWN;
+    // Snap camera
+    camX = LOOP_SPAWN - W * 0.35;
+  }
+
+  // ── Move Y ──
+  p.y += p.vy;
+  p.onGround = false;
+  for (const pl of solidList()) {
+    if (!overlap(p.x, p.y, p.w, p.h, pl.x, pl.y, pl.w, pl.h)) continue;
+    if (p.vy >= 0 && p.y + p.h - p.vy <= pl.y + 6) {
+      p.y = pl.y - p.h; p.vy = 0; p.onGround = true;
+      if (pl.t === 'c') pl.ct++;
+    } else if (p.vy < 0 && p.y - p.vy >= pl.y + pl.h - 6) {
+      p.y = pl.y + pl.h; p.vy = 1;
+    }
+  }
+
+  // ── Crumble ──
+  for (const pl of LVL.plats)
+    if (pl.t === 'c' && !pl.fallen && pl.ct > 48) pl.fallen = true;
+
+  // ── Moving platforms ──
+  for (const mp of LVL.movPlats) {
+    mp.x += mp.spd * mp.dir;
+    if (mp.x >= mp.x1 || mp.x <= mp.x0) mp.dir *= -1;
+    if (!mp.evil && p.onGround && overlap(p.x, p.y + p.h - 2, p.w, 4, mp.x, mp.y, mp.w, mp.h))
+      p.x += mp.spd * mp.dir;
+  }
+
+  // ── Fall off bottom ──
+  if (p.y > H + 120) kill('fall');
+
+  const m = 5;
+
+  // ── Spike collision ──
+  for (const s of LVL.spikes) {
+    if (overlap(p.x+m, p.y+m, p.w-m*2, p.h-m*2, s.x, s.y, s.w, s.h)) { kill('spike'); break; }
+  }
+
+  // ── Invisible spike collision (clear patches in S11-S13 — inversion mechanic) ──
+  for (const s of LVL.invisSpikes) {
+    if (overlap(p.x+m, p.y+m, p.w-m*2, p.h-m*2, s.x, s.y, s.w, s.h)) { kill('spike'); break; }
+  }
+
+  // ── Evil platform collision ──
+  for (const mp of LVL.movPlats) {
+    if (mp.evil && overlap(p.x+m, p.y+m, p.w-m*2, p.h-m*2, mp.x, mp.y, mp.w, mp.h)) { kill('evil'); break; }
+  }
+
+  // ── Checkpoints (before goal wall so CP1 can be grabbed fast) ──
+  for (let i = 0; i < LVL.checkpoints.length; i++) {
+    const cp = LVL.checkpoints[i];
+    if (!cpState.reached[i] && overlap(p.x, p.y, p.w, p.h, cp.x, cp.y, cp.w, cp.h)) {
+      cpState.reached[i] = true;
+      cpState.spawnX = cp.x + 2;
+      cpState.spawnY = cp.y + cp.h - p.h;
+      cpMsg = 'CHECKPOINT!';
+      cpMsgT = 90;
+    }
+  }
+
+  // ── Final goal ──
+  const fg = LVL.finalGoal;
+  if (overlap(p.x, p.y, p.w, p.h, fg.x, fg.y, fg.w, fg.h)) { won = true; return; }
+
+  // ── Goal wall: triggers on wall-trap platform, persists forever ──
+  const wallPlat = LVL.plats.find(pl => pl.wallTrap);
+  if (!goalWall.triggered) {
+    if (p.onGround && overlap(p.x, p.y + p.h - 2, p.w, 4, wallPlat.x, wallPlat.y, wallPlat.w, wallPlat.h)) {
+      goalWall.triggered = true;
+      goalWall.active = true;
+      goalWall.x = wallPlat.x + wallPlat.w + 4;
+    }
+  }
+  if (goalWall.active) {
+    goalWall.x -= 9;
+    if (overlap(p.x, p.y, p.w, p.h, goalWall.x, wallPlat.y - 76, 20, 76)) {
+      p.x = goalWall.x - p.w; p.vx = -5;
+    }
+    if (goalWall.x <= wallPlat.x) { goalWall.x = wallPlat.x; goalWall.active = false; }
+  }
+
+  // ── Camera ──
+  const tx = p.x - W * 0.35;
+  camX += (tx - camX) * 0.1;
+  camX = Math.max(0, camX);
+
+  if (cpMsgT > 0) cpMsgT--;
+  for (const k in jp) delete jp[k];
+}
+
+// ─── Draw ─────────────────────────────────────────────────────────────────────
+function draw() {
+  // Background — shifts slightly underground (darker at bottom)
+  const bg = ctx.createLinearGradient(0, 0, 0, H);
+  bg.addColorStop(0, '#0c0c1c');
+  bg.addColorStop(1, '#1a1f3a');
+  ctx.fillStyle = bg;
+  ctx.fillRect(0, 0, W, H);
+
+  // Underground tint when player is deep (y > 390)
+  if (p.y > 390) {
+    ctx.fillStyle = `rgba(0,0,0,${Math.min(0.45, (p.y - 390) / 60)})`;
+    ctx.fillRect(0, 0, W, H);
+  }
+
+  // Stars
+  ctx.fillStyle = 'rgba(255,255,255,0.55)';
+  for (let i = 0; i < 90; i++) {
+    const sx = ((Math.sin(i * 127.1 + 1) * 0.5 + 0.5) * 7000 - camX * 0.12 + 7000) % W;
+    const sy = (Math.sin(i * 311.7) * 0.5 + 0.5) * H * 0.72;
+    ctx.fillRect(sx, sy, i % 5 === 0 ? 2 : 1, 1);
+  }
+
+  drawPlatforms();
+  drawSpikes();
+  drawFlags();
+  drawGoalWall();
+  if (!p.dead) drawPlayer();
+  drawHUD();
+}
+
+function drawPlatforms() {
+  const allPlats = [...LVL.plats, ...LVL.movPlats];
+  for (const pl of allPlats) {
+    if (pl.t === 'c' && pl.fallen) continue;
+    if (pl.t === 'i') continue;
+    const x = pl.x - camX;
+    if (x > W + 4 || x + pl.w < -4) continue;
+
+    let sx = 0;
+    if (pl.t === 'c' && pl.ct > 12)
+      sx = Math.sin(pl.ct * 3) * (pl.ct > 30 ? 3 : 1.5);
+    if (pl.t === 'c' && pl.ct > 36)
+      ctx.globalAlpha = Math.max(0, 1 - (pl.ct - 36) / 12);
+
+    const isMoving = LVL.movPlats.includes(pl);
+    const body = isMoving ? '#4a3a8a' : pl.t === 'c' ? '#7a5c14' : '#3d7a53';
+    const top  = isMoving ? '#6254b0' : pl.t === 'c' ? '#9a7a20' : '#52966b';
+
+    ctx.fillStyle = body;
+    ctx.fillRect(x + sx, pl.y, pl.w, pl.h);
+    ctx.fillStyle = top;
+    ctx.fillRect(x + sx, pl.y, pl.w, 4);
+
+    if (pl.t === 'c' && pl.ct > 8) {
+      ctx.strokeStyle = 'rgba(0,0,0,0.35)'; ctx.lineWidth = 1;
+      for (let i = 1; i < 3; i++) {
+        const cx = x + sx + (pl.w * i) / 3;
+        ctx.beginPath(); ctx.moveTo(cx, pl.y); ctx.lineTo(cx + 5, pl.y + pl.h); ctx.stroke();
+      }
+    }
+    ctx.globalAlpha = 1;
+  }
+}
+
+function drawSpikes() {
+  const all = [...LVL.spikes, ...LVL.decoSpikes];
+  for (const s of all) {
+    const x = s.x - camX;
+    if (x > W + 4 || x + s.w < -4) continue;
+    const n = Math.floor(s.w / 14);
+    ctx.fillStyle = '#cc2222';
+    for (let i = 0; i < n; i++) {
+      const tx = x + i * 14;
+      ctx.beginPath();
+      if (s.d === 'u') {
+        ctx.moveTo(tx, s.y+s.h); ctx.lineTo(tx+7, s.y); ctx.lineTo(tx+14, s.y+s.h);
+      } else {
+        ctx.moveTo(tx, s.y); ctx.lineTo(tx+7, s.y+s.h); ctx.lineTo(tx+14, s.y);
+      }
+      ctx.closePath(); ctx.fill();
+    }
+    ctx.fillStyle = 'rgba(0,0,0,0.3)';
+    if (s.d === 'u') ctx.fillRect(x, s.y + s.h - 4, s.w, 4);
+    else             ctx.fillRect(x, s.y, s.w, 4);
+  }
+}
+
+function drawFlag(fx, fy, fw, fh, color, activated) {
+  const x = fx - camX;
+  if (x > W + 60 || x + fw < -60) return;
+  const t = Date.now() / 200;
+
+  // Pole
+  ctx.fillStyle = activated ? '#ffdd44' : '#aaa';
+  ctx.fillRect(x + 16, fy, 4, fh + 10);
+
+  // Waving flag
+  ctx.fillStyle = activated ? '#ffff44' : color;
+  ctx.beginPath();
+  ctx.moveTo(x + 20, fy);
+  ctx.quadraticCurveTo(x + 36 + Math.sin(t) * 5, fy + 10, x + 20 + 26, fy + 18);
+  ctx.lineTo(x + 20, fy + 18);
+  ctx.closePath();
+  ctx.fill();
+
+  // Glow when activated
+  if (activated) {
+    ctx.fillStyle = 'rgba(255,255,100,0.15)';
+    ctx.beginPath();
+    ctx.arc(x + 20, fy + 9, 28, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  // Base
+  ctx.fillStyle = '#888';
+  ctx.fillRect(x + 6, fy + fh, 24, 8);
+}
+
+function drawFlags() {
+  // Checkpoints
+  for (let i = 0; i < LVL.checkpoints.length; i++) {
+    const cp = LVL.checkpoints[i];
+    drawFlag(cp.x, cp.y, cp.w, cp.h, '#f7c948', cpState.reached[i]);
+  }
+  // Final goal — bigger, green
+  const fg = LVL.finalGoal;
+  drawFlag(fg.x, fg.y, fg.w, fg.h, '#44ff88', false);
+  // Label "GOAL" above it
+  const fx = fg.x + 20 - camX;
+  if (fx > -80 && fx < W + 80) {
+    ctx.fillStyle = '#44ff88';
+    ctx.font = 'bold 13px monospace';
+    ctx.textAlign = 'center';
+    ctx.fillText('GOAL', fx, fg.y - 8);
+    ctx.textAlign = 'left';
+  }
+}
+
+function drawGoalWall() {
+  if (!goalWall.triggered) return;
+  const wp = LVL.plats.find(pl => pl.wallTrap);
+  const x = goalWall.x - camX;
+  if (x > W + 30 || x < -30) return;
+  const wy = wp.y - 76, wh = 76, ww = 20;
+  ctx.fillStyle = '#5c2a0a';
+  ctx.fillRect(x, wy, ww, wh);
+  ctx.fillStyle = '#8b4513';
+  ctx.fillRect(x, wy, 3, wh);
+  ctx.fillRect(x, wy, ww, 3);
+  ctx.strokeStyle = 'rgba(0,0,0,0.3)'; ctx.lineWidth = 1;
+  for (let i = 1; i < 4; i++) {
+    ctx.beginPath();
+    ctx.moveTo(x, wy + i * (wh / 4));
+    ctx.lineTo(x + ww, wy + i * (wh / 4));
+    ctx.stroke();
+  }
+}
+
+function drawPlayer() {
+  const sx = p.x - camX, sy = p.y;
+  const flip = !p.facingR;
+  ctx.save();
+  if (flip) { ctx.scale(-1, 1); ctx.translate(-W, 0); }
+  const ox = flip ? W - sx - p.w : sx;
+
+  ctx.fillStyle = 'rgba(0,0,0,0.3)';
+  ctx.fillRect(ox + 2, sy + p.h - 2, p.w - 4, 4);
+
+  ctx.fillStyle = '#e8c85a';
+  ctx.fillRect(ox, sy + 6, p.w, p.h - 6);
+  ctx.fillStyle = '#f0d068';
+  ctx.fillRect(ox + 2, sy, p.w - 4, 10);
+  ctx.fillStyle = '#222';
+  ctx.fillRect(ox + p.w - 7, sy + 3, 3, 3);
+
+  const legOff = p.onGround ? Math.sin(tick * 0.18) * 2 : 0;
+  ctx.fillStyle = '#c8a040';
+  ctx.fillRect(ox + 2,       sy + p.h - 8 + legOff, 6, 8);
+  ctx.fillRect(ox + p.w - 8, sy + p.h - 8 - legOff, 6, 8);
+  ctx.restore();
+}
+
+function drawHUD() {
+  // Deaths
+  // Deaths box \u2014 expands to fit the death cause line when present
+  ctx.font = '11px monospace';
+  const boxW = lastDeathMsg ? Math.max(140, ctx.measureText(lastDeathMsg).width + 16) : 140;
+  const boxH = lastDeathMsg ? 46 : 28;
+  ctx.fillStyle = 'rgba(0,0,0,0.5)';
+  ctx.fillRect(8, 8, boxW, boxH);
+  ctx.fillStyle = '#ff6060';
+  ctx.font = 'bold 15px monospace';
+  ctx.textAlign = 'left';
+  ctx.fillText('\u2620 Deaths: ' + deaths, 14, 27);
+  if (lastDeathMsg) {
+    ctx.fillStyle = '#ff9966';
+    ctx.font = '11px monospace';
+    ctx.fillText(lastDeathMsg, 14, 42);
+  }
+
+  // Checkpoint indicators (top right)
+  for (let i = 0; i < LVL.checkpoints.length; i++) {
+    const col = cpState.reached[i] ? '#ffff44' : '#444';
+    ctx.fillStyle = col;
+    ctx.fillRect(W - 20 - i * 22, 10, 14, 14);
+    ctx.fillStyle = '#222';
+    ctx.font = 'bold 9px monospace';
+    ctx.textAlign = 'center';
+    ctx.fillText(i + 1, W - 13 - i * 22, 21);
+  }
+
+  // Checkpoint message
+  if (cpMsgT > 0 && cpMsg) {
+    ctx.globalAlpha = Math.min(1, cpMsgT / 12);
+    ctx.fillStyle = '#ffff44';
+    ctx.font = 'bold 26px monospace';
+    ctx.textAlign = 'center';
+    ctx.fillText(cpMsg, W / 2, H / 2 - 50);
+    ctx.globalAlpha = 1;
+  }
+
+  // Taunt
+  if (msgT > 0 && msg) {
+    ctx.globalAlpha = Math.min(1, msgT / 12);
+    ctx.fillStyle = '#ff4444';
+    ctx.font = 'bold 28px monospace';
+    ctx.textAlign = 'center';
+    ctx.fillText(msg, W / 2, H / 2 - 20);
+    ctx.globalAlpha = 1;
+  }
+
+  // Hint
+  if (!won) {
+    ctx.fillStyle = 'rgba(255,255,255,0.12)';
+    ctx.font = '12px monospace';
+    ctx.textAlign = 'right';
+    ctx.fillText('GET TO THE GREEN FLAG', W - 10, H - 10);
+  }
+
+  // Win screen
+  if (won) {
+    ctx.fillStyle = 'rgba(0,0,0,0.75)';
+    ctx.fillRect(0, 0, W, H);
+    ctx.font = 'bold 52px monospace';
+    ctx.textAlign = 'center';
+    ctx.fillStyle = '#44ff88';
+    ctx.fillText('YOU WIN!!!', W / 2, H / 2 - 30);
+    ctx.font = '20px monospace';
+    const grade = deaths === 0 ? 'are you even human?'
+                : deaths <= 3  ? 'actually impressive'
+                : deaths <= 10 ? 'not bad'
+                : deaths <= 30 ? 'eventually!'
+                : deaths <= 60 ? 'persistence is a virtue'
+                :                'you made it. congrats i guess.';
+    ctx.fillStyle = deaths <= 3 ? '#88ff88' : deaths <= 20 ? '#ffaa44' : '#ff7070';
+    ctx.fillText(deaths + ' death' + (deaths !== 1 ? 's' : '') + '  —  ' + grade, W / 2, H / 2 + 18);
+    ctx.font = '14px monospace';
+    ctx.fillStyle = '#888';
+    ctx.fillText('R to play again', W / 2, H / 2 + 52);
+  }
+
+  ctx.textAlign = 'left';
+}
+
+// ─── Keys ─────────────────────────────────────────────────────────────────────
+addEventListener('keydown', e => {
+  if (e.code === 'KeyR') won ? fullReset() : (deaths = 0, tauntI = 0, cpState = { spawnX: LVL.startX, spawnY: LVL.startY, reached: LVL.checkpoints.map(() => false) }, goalWall = { triggered: false, active: false, x: 3954 }, init());
+});
+
+// ─── Boot ─────────────────────────────────────────────────────────────────────
+fullReset();
+(function loop() { update(); draw(); requestAnimationFrame(loop); })();
+</script>
+</body>
+</html>
