@@ -24,13 +24,18 @@ A precision side-scrolling platformer with 22 levels across themed worlds — gr
 - Per-level timer with best-time tracking
 - Energy bar for dash
 - Death counter
+- Level Editor
 
 ---
 
 ### 🌐 Parkour 3D
 First-person 3D parkour across suspended platforms, built with Three.js. Race through 8 levels of increasing difficulty.
 
-**Levels:** Rookie Run · Park Walk · Gauntlet · Crossfire · Sky Trial · Speedrun · One Shot · Marathon
+
+
+- **Levels:** Rookie Run · Park Walk · Gauntlet · Crossfire · Sky Trial · Speedrun · One Shot · Marathon  
+- **Easy movement**
+- **Secrets**
 
 **Controls**
 
