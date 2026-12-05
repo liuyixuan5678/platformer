@@ -33,7 +33,7 @@ First-person 3D parkour across suspended platforms, built with Three.js. Race th
 
 
 
-- **Levels:** Rookie Run · Park Walk · Gauntlet · Crossfire · Sky Trial · Speedrun · One Shot · Marathon  
+- **Fun Levels**
 - **Easy movement**
 - **Secrets**
 
